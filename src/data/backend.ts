@@ -13,6 +13,6 @@
  * НИКОГДА не вставляйте сюда secret key или service_role key.
  */
 export const backendConfig = {
-  supabaseUrl: "",
-  supabaseKey: "",
+  supabaseUrl: "https://zwhhmnllbbtygesmkucr.supabase.co",
+  supabaseKey: "sb_publishable_5jbZlGFrtGeUqxJ-c3u2Ng_zRQPxMxG",
 };
