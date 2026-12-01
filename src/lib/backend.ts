@@ -31,6 +31,16 @@ export interface Backend {
   session(): Promise<string | null>;
   signIn(email: string, password: string): Promise<void>;
   signOut(): Promise<void>;
+  /** Сообщает, что вход пропал сам: истёк или был сброшен. Возвращает отписку. */
+  onSignedOut(listener: () => void): () => void;
+}
+
+/** Вход закончился: изменение не отправлено, нужно войти заново. */
+export class SignedOutError extends Error {
+  constructor() {
+    super("Вход закончился. Войдите снова — после этого изменение сохранится.");
+    this.name = "SignedOutError";
+  }
 }
 
 // Старые записи могут не знать о новых полях — дополняем их значениями по умолчанию.

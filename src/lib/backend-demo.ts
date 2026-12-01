@@ -87,6 +87,7 @@ export const demoBackend: Backend = {
   },
   async signIn() {},
   async signOut() {},
+  onSignedOut: () => () => {},
 };
 
 export function clearDemo() {

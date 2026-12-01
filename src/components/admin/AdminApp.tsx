@@ -8,6 +8,7 @@ import { CatalogTab } from "./CatalogTab";
 import { SettingsTab } from "./SettingsTab";
 import { AdminContext, errorText, type Admin } from "./context";
 import logo from "@/assets/logo.png";
+import { SignedOutError } from "@/lib/backend";
 import { assetUrl } from "@/lib/core";
 import { getBackend, loadAdmin, mode, useStore } from "@/lib/store";
 
@@ -48,7 +49,13 @@ export function AdminApp() {
         return true;
       } catch (e) {
         console.error(e);
-        notify(errorText(e), "error");
+        if (e instanceof SignedOutError) {
+          // Вход пропал — показываем форму входа с объяснением, а не «нет прав».
+          setProblem(e.message);
+          setUser(null);
+        } else {
+          notify(errorText(e), "error");
+        }
         return false;
       } finally {
         setBusy(false);
@@ -79,10 +86,36 @@ export function AdminApp() {
     };
   }, [enter]);
 
+  // Вход может закончиться сам: истёк или сброшен в другой вкладке.
+  const leaving = useRef(false);
+  useEffect(() => {
+    if (!user) return;
+    let alive = true;
+    let off = () => {};
+    void getBackend().then((backend) => {
+      if (!alive) return;
+      off = backend.onSignedOut(() => {
+        if (leaving.current) return;
+        setProblem("Вход закончился. Войдите снова.");
+        setUser(null);
+      });
+    });
+    return () => {
+      alive = false;
+      off();
+    };
+  }, [user]);
+
   const signOut = () =>
     run(async () => {
-      await (await getBackend()).signOut();
-      setUser(null);
+      leaving.current = true;
+      try {
+        await (await getBackend()).signOut();
+        setProblem("");
+        setUser(null);
+      } finally {
+        leaving.current = false;
+      }
     });
 
   const admin = useMemo<Admin>(() => ({ run, busy }), [run, busy]);

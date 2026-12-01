@@ -1,6 +1,6 @@
-import { createClient } from "@supabase/supabase-js";
+import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { localDate, shiftDay } from "./core";
-import { newId, normalizeItem, normalizeSection, type Backend, type Loaded } from "./backend";
+import { newId, normalizeItem, normalizeSection, SignedOutError, type Backend, type Loaded } from "./backend";
 import type { Item, Section, Settings, Slot } from "./types";
 
 // Supabase: таблицы и правила доступа описаны в supabase/schema.sql.
@@ -54,9 +54,37 @@ function check(error: DbError) {
 }
 
 export function createCloudBackend(config: { supabaseUrl: string; supabaseKey: string }): Backend {
-  const sb = createClient(config.supabaseUrl, config.supabaseKey);
+  /**
+   * Два клиента. Сайт для посетителей читает базу без входа и не трогает
+   * сохранённый вход сотрудника: иначе открытая рядом вкладка сайта
+   * вмешивалась бы в работу админки. Вход живёт только в клиенте админки.
+   */
+  let visitor: SupabaseClient | null = null;
+  let staff: SupabaseClient | null = null;
+  const visitorClient = () =>
+    (visitor ??= createClient(config.supabaseUrl, config.supabaseKey, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+        storageKey: "apelsin-visitor",
+      },
+    }));
+  const staffClient = () => (staff ??= createClient(config.supabaseUrl, config.supabaseKey));
+
+  /**
+   * Клиент для изменений. Без действующего входа запрос ушёл бы от имени
+   * посетителя, и база ответила бы «нет прав» — поэтому вход проверяем заранее.
+   */
+  async function signedIn() {
+    const sb = staffClient();
+    const { data } = await sb.auth.getSession();
+    if (!data.session) throw new SignedOutError();
+    return sb;
+  }
 
   async function read(admin: boolean): Promise<Loaded | null> {
+    const sb = admin ? await signedIn() : visitorClient();
     // Посетителям — только будущие слоты и без заметок; сотрудникам — всё за последние два месяца.
     const since = admin ? shiftDay(localDate(), -62) : localDate();
     const slotColumns = `id, day, time_from, time_to, all_day, city${admin ? ", note" : ""}`;
@@ -84,35 +112,44 @@ export function createCloudBackend(config: { supabaseUrl: string; supabaseKey: s
     loadAdmin: () => read(true),
 
     async seed(data) {
+      const sb = await signedIn();
       check((await sb.from("sections").upsert(data.sections.map(sectionRow))).error);
       check((await sb.from("items").upsert(data.items.map(itemRow))).error);
       check((await sb.from("settings").upsert({ id: "site", data: data.settings })).error);
     },
 
     async saveSection(section) {
+      const sb = await signedIn();
       check((await sb.from("sections").upsert(sectionRow(section))).error);
     },
     async removeSection(id) {
+      const sb = await signedIn();
       // Карточки раздела удаляются вместе с ним (on delete cascade).
       check((await sb.from("sections").delete().eq("id", id)).error);
     },
     async saveItem(item) {
+      const sb = await signedIn();
       check((await sb.from("items").upsert(itemRow(item))).error);
     },
     async removeItem(id) {
+      const sb = await signedIn();
       check((await sb.from("items").delete().eq("id", id)).error);
     },
     async saveSettings(settings) {
+      const sb = await signedIn();
       check((await sb.from("settings").upsert({ id: "site", data: settings })).error);
     },
     async saveSlot(slot) {
+      const sb = await signedIn();
       check((await sb.from("busy_slots").upsert(slotRow(slot))).error);
     },
     async removeSlot(id) {
+      const sb = await signedIn();
       check((await sb.from("busy_slots").delete().eq("id", id)).error);
     },
 
     async uploadPhoto(photo) {
+      const sb = await signedIn();
       const path = `${newId("photo")}.webp`;
       const { error } = await sb.storage
         .from("photos")
@@ -122,11 +159,11 @@ export function createCloudBackend(config: { supabaseUrl: string; supabaseKey: s
     },
 
     async session() {
-      const { data } = await sb.auth.getSession();
+      const { data } = await staffClient().auth.getSession();
       return data.session?.user.email ?? null;
     },
     async signIn(email, password) {
-      const { error } = await sb.auth.signInWithPassword({ email, password });
+      const { error } = await staffClient().auth.signInWithPassword({ email, password });
       if (error)
         throw new Error(
           /invalid login/i.test(error.message)
@@ -135,7 +172,13 @@ export function createCloudBackend(config: { supabaseUrl: string; supabaseKey: s
         );
     },
     async signOut() {
-      await sb.auth.signOut();
+      await staffClient().auth.signOut();
+    },
+    onSignedOut(listener) {
+      const { data } = staffClient().auth.onAuthStateChange((event) => {
+        if (event === "SIGNED_OUT") listener();
+      });
+      return () => data.subscription.unsubscribe();
     },
   };
 }
