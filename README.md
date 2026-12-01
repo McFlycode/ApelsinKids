@@ -7,6 +7,9 @@
 Стек: Next.js 16 (статический экспорт), React 19, TypeScript, Motion. Стили — обычный CSS.
 Хостинг — GitHub Pages, данные админки — Supabase. Как выложить: [DEPLOY.md](DEPLOY.md).
 
+- Сайт: https://mcflycode.github.io/ApelsinKids/
+- Админка: https://mcflycode.github.io/ApelsinKids/admin/
+
 ## Запуск
 
 ```powershell
